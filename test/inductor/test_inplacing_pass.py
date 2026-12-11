@@ -178,8 +178,9 @@ def boo(x: torch.Tensor) -> None:
 
 class TestReinplacingPassCorrectness(InductorTestCase):
     @parametrize("symbolic", (False, True))
-    def test_sym_storage_offset_lowering(self, symbolic):
-        def f(state, values, _runtime_offset):
+    @parametrize("cpp_wrapper", (False, True))
+    def test_sym_storage_offset_lowering(self, symbolic, cpp_wrapper):
+        def f(state, values):
             offset = aten.sym_storage_offset.default(state)
             view = aten.as_strided.default(values, (2,), (1,), offset)
             return (aten.clone.default(view),)
@@ -190,18 +191,13 @@ class TestReinplacingPassCorrectness(InductorTestCase):
         fake_state = fake_mode.from_tensor(storage[3:11:2], static_shapes=not symbolic)
         offset = fake_state.storage_offset()
         self.assertEqual(isinstance(offset, torch.SymInt), symbolic)
-        # This scalar input supplies the runtime binding used by Dynamo.
-        examples = [
-            fake_state,
-            fake_mode.from_tensor(values, static_shapes=True),
-            offset,
-        ]
+        examples = [fake_state, fake_mode.from_tensor(values, static_shapes=True)]
         gm = torch.fx.symbolic_trace(f)
         FakeTensorProp(gm, fake_mode).propagate(*examples)
         with V.set_fake_mode(fake_mode):
-            compiled = compile_fx_inner(gm, examples)
+            compiled = compile_fx_inner(gm, examples, cpp_wrapper=cpp_wrapper)
         for start in (3, 5) if symbolic else (3,):
-            args = (storage[start : start + 8 : 2], values, start)
+            args = (storage[start : start + 8 : 2], values)
             self.assertEqual(compiled(list(args)), f(*args), atol=0, rtol=0)
 
     @unittest.skipUnless(HAS_GPU and GPU_TYPE == "cuda", "requires CUDA")

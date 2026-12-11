@@ -250,6 +250,13 @@ class GuardManager:
         verbose_code_parts: list[str],
         user_stack: traceback.StackSummary | None,
     ) -> None: ...
+    def add_slot_presence_guard(
+        self,
+        name: str,
+        present: bool,
+        verbose_code_parts: list[str],
+        user_stack: traceback.StackSummary | None,
+    ) -> None: ...
     def add_lambda_guard_no_args(
         self,
         user_lambda: Callable[[], Any],

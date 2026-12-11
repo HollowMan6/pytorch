@@ -1260,6 +1260,27 @@ class GuardManagerTests(torch._dynamo.test_case.TestCase):
 
     hw_classification = HardwareClassification.GENERIC
 
+    def test_native_slot_presence(self):
+        class Holder:
+            __slots__ = ("value",)
+
+        def unexpected(self):
+            raise AssertionError("a guard must not invoke the replacement property")
+
+        obj = Holder()
+        present = RootGuardManager()
+        present.add_slot_presence_guard("value", True, ["slot present"], None)
+        absent = RootGuardManager()
+        absent.add_slot_presence_guard("value", False, ["slot absent"], None)
+        self.assertFalse(present.check(obj))
+        self.assertTrue(absent.check(obj))
+        obj.value = None
+        self.assertTrue(present.check(obj))
+        self.assertFalse(absent.check(obj))
+        Holder.value = property(unexpected)
+        self.assertFalse(present.check(obj))
+        self.assertFalse(absent.check(obj))
+
     def test_empty_dict_identity_guard(self):
         mapping = {}
         root = RootGuardManager()

@@ -178,7 +178,7 @@ from .variables.builder import (
     wrap_fx_proxy,
 )
 from .variables.builtin import BuiltinVariable, DictBuiltinVariable
-from .variables.constant import ConstantVariable
+from .variables.constant import ConstantVariable, FakeIdVariable
 from .variables.ctx_manager import (
     ContextWrappingVariable,
     GenericContextWrappingVariable,
@@ -4199,6 +4199,10 @@ class InstructionTranslatorBase(
         self.pop()
 
     def _convert_value(self, value: VariableTracker, flag: int) -> VariableTracker:
+        mutations = self.output.side_effects.store_attr_mutations
+        if flag and mutations and isinstance(value, UserDefinedObjectVariable):
+            slots = ("__str__", "__repr__") if flag == 1 else ("__repr__",)
+            BuiltinVariable.check_format_slots(self, value, slots)
         if flag == 1:
             return VariableTracker.build(self, str).call_function(self, [value], {})  # type: ignore[arg-type]
         elif flag == 2:
@@ -4222,6 +4226,16 @@ class InstructionTranslatorBase(
             return
 
         value = self._convert_value(value, flags & 0x03)
+        if isinstance(value, (UserDefinedObjectVariable, FakeIdVariable)) or (
+            type(value) in (ListVariable, TupleVariable, ConstDictVariable)
+            and BuiltinVariable.has_pending_format_slots(self)
+        ):
+            self.push(
+                VariableTracker.build(self, format).call_function(
+                    self, [value, fmt_spec], {}
+                )
+            )
+            return
         try:
             self.push(pyobject_format(self, value, fmt_spec))
         except Unsupported:

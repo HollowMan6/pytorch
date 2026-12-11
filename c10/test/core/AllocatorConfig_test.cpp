@@ -194,3 +194,37 @@ TEST(AllocatorConfigTest, string_only_hook) {
       std::function<void(const std::string&)>(), {});
   EXPECT_FALSE(AcceleratorAllocatorConfig::getConfigEntryParserHook());
 }
+
+TEST(AllocatorConfigTest, set_allocator_settings_entries) {
+  using Items = std::vector<std::pair<std::string, std::string>>;
+  std::vector<ConfigEntry> entries(3);
+  entries[0] = {"max_split_size_mb", "40", std::nullopt};
+  entries[1] = {
+      "roundup_power2_divisions", "", Items{{"256", "4"}, {">", "1"}}};
+  entries[2] = {"device_specific_option_mb", "16", std::nullopt};
+  setAllocatorSettings(entries);
+  EXPECT_EQ(
+      getAllocatorSettings(),
+      "max_split_size_mb:40,roundup_power2_divisions:[256:4,>:1],"
+      "device_specific_option_mb:16");
+  EXPECT_EQ(AcceleratorAllocatorConfig::max_split_size(), 40 * kMB);
+  EXPECT_EQ(AcceleratorAllocatorConfig::roundup_power2_divisions(256 * kMB), 4);
+  EXPECT_EQ(AcceleratorAllocatorConfig::roundup_power2_divisions(512 * kMB), 1);
+  EXPECT_EQ(ExtendedAllocatorConfig::device_specific_option(), 16 * kMB);
+
+  // Invalid entries raise before anything changes.
+  const auto settings = getAllocatorSettings();
+  entries[0].value = "80,max_split_size_mb:40";
+  EXPECT_THROW(setAllocatorSettings(entries), c10::ValueError);
+  entries[0] = {"max_split_size_mb", "80", Items{}};
+  EXPECT_THROW(setAllocatorSettings(entries), c10::ValueError);
+  EXPECT_EQ(getAllocatorSettings(), settings);
+  EXPECT_EQ(AcceleratorAllocatorConfig::max_split_size(), 40 * kMB);
+
+  // Numbers must be the whole value; config strings still read 2.5 as 2.
+  entries[0] = {"max_split_size_mb", "40", std::nullopt};
+  entries[1].items = Items{{"256", "2.5"}};
+  EXPECT_THROW(setAllocatorSettings(entries), c10::ValueError);
+  setAllocatorSettings("roundup_power2_divisions:[256:2.5]");
+  EXPECT_EQ(AcceleratorAllocatorConfig::roundup_power2_divisions(256 * kMB), 2);
+}

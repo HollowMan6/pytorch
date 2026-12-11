@@ -216,7 +216,7 @@ void AcceleratorAllocatorConfig::parseRoundUpPower2Divisions(
           "For roundups, expected <boundary>:<divisions> list items but got '",
           boundary_str,
           "'");
-      size_t value = std::stoull(value_str);
+      size_t value = entry.toSizeT(value_str);
       TORCH_CHECK_VALUE(
           value == 0 || std::has_single_bit(value),
           "For roundups, the divisions has to be power of 2 or 0 to disable roundup ");
@@ -230,7 +230,7 @@ void AcceleratorAllocatorConfig::parseRoundUpPower2Divisions(
             roundup_power2_divisions_.end(),
             value);
       } else {
-        size_t boundary = std::stoull(boundary_str);
+        size_t boundary = entry.toSizeT(boundary_str);
         TORCH_CHECK_VALUE(
             std::has_single_bit(boundary),
             "For roundups, the intervals have to be power of 2 ");
@@ -286,6 +286,43 @@ void AcceleratorAllocatorConfig::parsePinnedMaxCachedSize(
   constexpr size_t max_allowed_mb = std::numeric_limits<size_t>::max() / kMB;
   size_t val = std::min(entry.toSizeT(), max_allowed_mb);
   pinned_max_cached_size_ = val * kMB;
+}
+
+void setAllocatorSettings(std::vector<ConfigEntry> entries) {
+  std::string env;
+  for (auto& entry : entries) {
+    entry.strict = true;
+    TORCH_CHECK_VALUE(
+        !entry.items || entry.value.empty(),
+        "Allocator option '",
+        entry.key,
+        "' has both a value and list items");
+    auto token = [&entry](const std::string& s) -> const std::string& {
+      TORCH_CHECK_VALUE(
+          !s.empty() && s.find_first_of(",:[] \t\n\v\f\r") == std::string::npos,
+          "Invalid allocator config for option '",
+          entry.key,
+          "': '",
+          s,
+          "' is empty or contains ',', ':', '[', ']' or whitespace");
+      return s;
+    };
+    env += (env.empty() ? "" : ",") + token(entry.key) + ":";
+    if (!entry.items) {
+      env += token(entry.value);
+      continue;
+    }
+    std::string list;
+    for (const auto& [k, v] : *entry.items) {
+      list += (list.empty() ? "" : ",") + token(k);
+      if (!v.empty()) {
+        list += ":" + token(v);
+      }
+    }
+    env += "[" + list + "]";
+  }
+  AcceleratorAllocatorConfig::instance().parseArgs(entries, env);
+  AcceleratorAllocatorConfig::callDeviceConfigParserHook(env, entries);
 }
 
 void AcceleratorAllocatorConfig::parseArgs(const std::string& env) {

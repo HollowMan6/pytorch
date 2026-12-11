@@ -137,13 +137,40 @@ struct ConfigEntry {
   std::string key;
   std::string value;
   std::optional<std::vector<std::pair<std::string, std::string>>> items;
+  // Whether a number must be the whole string. setAllocatorSettings(entries)
+  // sets it, so that "2.5" for an integer option raises instead of reading 2.
+  // Config strings keep reading the leading number, as before.
+  bool strict = false;
 
   size_t toSizeT() const {
-    return std::stoull(value);
+    return toSizeT(value);
+  }
+
+  // Converts `value` or a string from `items`.
+  size_t toSizeT(const std::string& s) const {
+    size_t end = 0;
+    size_t result = std::stoull(s, &end);
+    TORCH_CHECK_VALUE(
+        !strict || end == s.size(),
+        "Expected an integer for allocator option '",
+        key,
+        "' but got '",
+        s,
+        "'");
+    return result;
   }
 
   double toDouble() const {
-    return std::stod(value);
+    size_t end = 0;
+    double result = std::stod(value, &end);
+    TORCH_CHECK_VALUE(
+        !strict || end == value.size(),
+        "Expected a number for allocator option '",
+        key,
+        "' but got '",
+        value,
+        "'");
+    return result;
   }
 
   bool toBool() const {
@@ -291,7 +318,9 @@ class C10_API AcceleratorAllocatorConfig {
   // Optional hook for parsing additional device-specific allocator settings.
   // This allows backends (e.g., CUDA, XPU) to register a custom parser for
   // their own environment configuration extensions. setAllocatorSettings(env)
-  // calls the hook with `env` and parseConfigEntries(env).
+  // calls the hook with `env` and parseConfigEntries(env);
+  // setAllocatorSettings(entries) calls it with a string built from `entries`
+  // and the entries.
   using ConfigParserHook = std::function<
       void(const std::string& env, const std::vector<ConfigEntry>& entries)>;
   static ConfigParserHook& getConfigEntryParserHook();
@@ -423,6 +452,13 @@ C10_API inline void setAllocatorSettings(const std::string& env) {
   AcceleratorAllocatorConfig::instance().parseArgs(entries, env);
   AcceleratorAllocatorConfig::callDeviceConfigParserHook(env, entries);
 }
+
+// Applies config entries, e.g. from a Python dict, as setAllocatorSettings(env)
+// does. getAllocatorSettings() then returns the entries as a config string, so
+// keys, values and list item keys must be non-empty and contain no separators
+// or whitespace. A list item value may be empty, as in "[1,2]". An entry has
+// either a value or items. Numbers are parsed strictly (see ConfigEntry).
+C10_API void setAllocatorSettings(std::vector<ConfigEntry> entries);
 
 C10_API inline std::string getAllocatorSettings() {
   return AcceleratorAllocatorConfig::instance().last_allocator_settings();

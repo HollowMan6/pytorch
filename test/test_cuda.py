@@ -9996,6 +9996,42 @@ class TestCudaAllocator(TestCase):
         with self.assertRaises(ValueError):
             torch._C._accelerator_setAllocatorSettings("throw_on_cudamalloc_oom:maybe")
 
+    def test_allocator_settings_dict(self):
+        set_settings = torch._C._accelerator_setAllocatorSettings
+        try:
+            # An earlier test may leave release_lock_on_cudamalloc on.
+            set_settings({"release_lock_on_cudamalloc": False})
+            set_settings(
+                {
+                    "max_split_size_mb": 40,
+                    "garbage_collection_threshold": 0.5,
+                    "roundup_power2_divisions": {256: 4, ">": 1},
+                    "release_lock_on_cudamalloc": True,
+                }
+            )
+            self.assertEqual(
+                torch._C._accelerator_getAllocatorSettings(),
+                "max_split_size_mb:40,garbage_collection_threshold:0.5,roundup_power2_divisions:[256:4,>:1],release_lock_on_cudamalloc:True",
+            )
+            if not TEST_CUDAMALLOCASYNC:
+                settings = torch._C._cuda_memorySnapshot(None)["allocator_settings"]
+                self.assertEqual(settings["max_split_size"], 40 * 1024 * 1024)
+                self.assertEqual(settings["garbage_collection_threshold"], 0.5)
+                self.assertEqual(settings["roundup_power2_divisions"]["256"], 4)
+                self.assertEqual(settings["roundup_power2_divisions"]["512"], 1)
+                self.assertTrue(settings["release_lock_on_cudamalloc"])
+
+            with self.assertRaisesRegex(TypeError, "must be bool, int, float, str"):
+                set_settings({"max_split_size_mb": [40]})
+            with self.assertRaisesRegex(ValueError, "is empty or contains"):
+                set_settings({"max_split_size_mb": "40,expandable_segments:True"})
+            with self.assertRaisesRegex(ValueError, "Unrecognized key 'foo'"):
+                set_settings({"foo": 1})
+            with self.assertRaisesRegex(ValueError, "Expected an integer"):
+                set_settings({"roundup_power2_divisions": {256: 2.5}})
+        finally:
+            set_settings({"release_lock_on_cudamalloc": False})
+
     @unittest.skipIf(TEST_CUDAMALLOCASYNC, "throw_on_cudamalloc_oom not supported")
     @serialTest()
     def test_throw_on_cudamalloc_oom(self):
